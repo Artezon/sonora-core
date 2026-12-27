@@ -5,6 +5,9 @@ use music::{
     ReleaseType, Track, TrackId, UserProfile,
 };
 
+/// How Google's image server is asked for the middle strip of a banner, 2560 by 423 of its 2560 by
+/// 1440 pixels. The two corners are given in parts of 65535.
+const BANNER_STRIP: &str = "w2560-fcrop64=1,00005a57ffffa5a8";
 /// The longer edge of a large cover, wide enough for the fullscreen player on a 2x display.
 const COVER_LARGE: u32 = 1200;
 
@@ -112,7 +115,7 @@ pub fn playlist(source: ytmusic::Playlist, owned: bool, public: bool) -> Playlis
         id: ItemId::provider(source.id),
         name: source.title,
         owner: source.author.unwrap_or_default(),
-        owner_id: String::new(),
+        owner_id: source.author_id.unwrap_or_default(),
         owned: owned || source.owned,
         collaborative: false,
         blend: false,
@@ -172,6 +175,8 @@ pub fn artist_profile(source: &ytmusic::Artist) -> ArtistProfile {
     }
 }
 
+/// The account, whose page and playlists go by its channel. An account that never made a channel
+/// has no page.
 pub fn profile(source: ytmusic::Profile) -> UserProfile {
     UserProfile {
         avatar: source
@@ -179,6 +184,7 @@ pub fn profile(source: ytmusic::Profile) -> UserProfile {
             .last()
             .map(|thumbnail| thumbnail.url.clone()),
         id: source.email.unwrap_or_else(|| source.name.clone()),
+        page: source.channel,
         display_name: source.name,
     }
 }
@@ -203,6 +209,17 @@ pub fn cover_large(thumbnails: &[ytmusic::Thumbnail]) -> Option<String> {
     thumbnails
         .last()
         .map(|thumb| resized(&thumb.url, COVER_LARGE))
+}
+
+/// The banner of a person's channel at `url`, cut to the strip youtube.com shows on a computer.
+/// The whole picture is made for a television and is mostly black around that strip.
+pub fn channel_banner(url: &str) -> String {
+    match url.split_once('=') {
+        Some((base, options)) if !base.contains('?') && !options.contains("crop") => {
+            format!("{base}={BANNER_STRIP}")
+        }
+        _ => url.to_owned(),
+    }
 }
 
 /// Shrinks matching width and height options or a longest-side option on a Google cover URL.

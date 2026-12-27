@@ -19,21 +19,16 @@ pub enum CoverSize {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UserProfile {
+    /// What the listening history and other data kept for the account are filed under, so it
+    /// never changes for an account.
     pub id: String,
+    /// The id [`crate::features::Profiles`] opens the account's own page by, which is also the one
+    /// its playlists and comments carry. `None` for an account that has no page.
+    pub page: Option<String>,
     pub display_name: String,
     /// A picture for the account, when the provider hands one out. `None` falls back to the
     /// initials of `display_name`.
     pub avatar: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct UserDetail {
-    pub id: String,
-    pub name: String,
-    pub avatar: Option<String>,
-    pub followers: Option<u64>,
-    pub following: Option<u64>,
-    pub playlists: Vec<Playlist>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
