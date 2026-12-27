@@ -1177,6 +1177,13 @@ impl<F: Fetch> Playing<F> {
         events: &UnboundedSender<PlaybackEvent>,
     ) -> Option<Self> {
         let (source, base) = fetch.open_near(id, &loaded, at)?;
+        if !source.is_playable() {
+            log::warn!(
+                "playback: {} claims a format that cannot be played",
+                logged(id)
+            );
+            return None;
+        }
         let gain = normalisation(normalise, fetch.loudness(&loaded));
         let (channels, rate) = (source.channels(), source.sample_rate());
         let playing = Self {

@@ -723,7 +723,7 @@ pub fn track_from_file(
             album_artist: album_artist.as_deref().unwrap_or_default().into(),
             album_id: album_id.map(ItemId::local),
             cover: cover.map(Into::into),
-            duration,
+            duration: music::length(duration),
             added_at: modified_at(path),
             popularity: 0,
             explicit: false,
@@ -740,7 +740,8 @@ pub fn track_from_file(
                 ..TrackMeta::default()
             }
             .into(),
-        },
+        }
+        .fitted(),
         fingerprint: None,
         readable,
         album_artist,
@@ -796,6 +797,7 @@ pub fn album_from_tracks(
         copyrights: Vec::new(),
         added_at: tracks.iter().filter_map(|track| track.added_at).max(),
     }
+    .fitted()
 }
 
 /// The artists every track credits, in the first track's order. Tracks sharing nobody are
@@ -883,7 +885,7 @@ fn folder_cover(dir: &Path) -> Option<String> {
         .ok()?
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| path.file_name().is_some_and(is_art))
+        .filter(|path| path.file_name().is_some_and(is_art) && path.is_file())
         .collect();
     cover_among(&images)
 }

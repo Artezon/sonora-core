@@ -7,6 +7,7 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use engine::Loudness;
 use futures::{StreamExt as _, stream};
+use music::answer::{self, Bounded as _, MOST_ENTRIES};
 use music::connect::Connect;
 use music::cover::{self, CoverLimits};
 use music::escape;
@@ -176,7 +177,7 @@ pub async fn authenticate(
         anyhow::bail!("the jellyfin server answered the sign-in with {status}");
     }
     let answer: wire::Authentication = response
-        .json()
+        .json_within()
         .await
         .context("the jellyfin sign-in answered something other than an account")?;
     account(server, answer, username, device_id)
@@ -217,7 +218,7 @@ pub async fn server_name(server: &str) -> Option<String> {
         .send()
         .await
         .ok()?
-        .json()
+        .json_within()
         .await
         .ok()?;
     answer["ServerName"]
@@ -435,7 +436,7 @@ impl JellyfinClient {
             return Ok(None);
         }
         let answer = checked(response, &path)?
-            .json()
+            .json_within()
             .await
             .context("cannot read the jellyfin lyrics")?;
         Ok(Some(answer))
@@ -452,7 +453,7 @@ impl JellyfinClient {
             .await
             .map_err(lost)?;
         checked(response, path)?
-            .json()
+            .json_within()
             .await
             .with_context(|| format!("cannot read what jellyfin answered for {path}"))
     }
@@ -524,6 +525,10 @@ impl JellyfinClient {
                 start += fetched;
                 let done = fetched < LIBRARY_PAGE || total.is_some_and(|total| start >= total);
                 if done {
+                    return;
+                }
+                if start >= MOST_ENTRIES {
+                    sender.send(Err(answer::endless())).await.ok();
                     return;
                 }
             }
@@ -1007,7 +1012,7 @@ impl MusicApi for JellyfinClient {
             .send(Method::POST, "/Playlists", &Query::default(), Some(body))
             .await
             .context("cannot create the playlist")?
-            .json()
+            .json_within()
             .await
             .context("cannot read the new playlist")?;
         Ok(created.id)

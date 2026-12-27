@@ -2,12 +2,13 @@
 //! The server keeps the same types in its own repository, so a field added on either side has to
 //! be optional until both know it.
 
+use std::collections::HashSet;
 use std::ops::Deref;
 
-use music::{LONGEST_TRACK, Track, picture, stations};
+use music::{LONGEST_TRACK, Track, fitted, picture, stations};
 use serde::{Deserialize, Serialize};
 
-use crate::room::{marked, shareable};
+use crate::room::{UPCOMING, marked, shareable};
 
 /// The protocol this client speaks.
 pub const VERSION: u32 = 1;
@@ -143,6 +144,7 @@ impl Reply {
             _ => (None, None),
         };
         for member in members.into_iter().flatten() {
+            fitted::name(&mut member.name);
             member.image.take_if(|image| !picture::accepts(image));
             member
                 .image
@@ -166,6 +168,7 @@ impl Reply {
             track.duration = music::length(track.duration);
             // no app shares who added a track, and it would carry one more picture
             track.meta.edit(|meta| meta.added_by = None);
+            *track = std::mem::take(track).fitted();
         }
         self
     }
@@ -270,11 +273,13 @@ impl Deref for Carried {
 }
 
 impl Shared {
-    /// Drops the local files and the stations on a private network, the marks of the songs queued
+    /// Drops the local files, the stations on a private network and what lies past
+    /// [`UPCOMING`], the marks of the songs queued
     /// by hand following their tracks. The stations left are noted as shared.
     fn keep_open(&mut self) {
         self.track.take_if(|track| !shareable(track));
-        let queued = std::mem::take(&mut self.queued);
+        self.upcoming.truncate(UPCOMING);
+        let queued: HashSet<usize> = self.queued.drain(..).collect();
         let (upcoming, marks): (Vec<_>, Vec<_>) = std::mem::take(&mut self.upcoming)
             .into_iter()
             .enumerate()
