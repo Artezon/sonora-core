@@ -50,6 +50,11 @@ const HOME_ALBUMS: &str = "12";
 /// How many items one request asks for by id.
 const IDS: usize = 400;
 const SIMILAR_ARTISTS: &str = "10";
+/// Lists the songs of an artist by how often they were played, then newest album first and each
+/// album as it is heard. Among unplayed songs Plex puts one that was rated or marked unplayed first,
+/// and the ids settle every tie, so no song falls between two pages.
+const ARTIST_ORDER: &str = "viewCount:desc,album.year:desc,album.originallyAvailableAt:desc,\
+                            album.titleSort,album.id,track.absoluteIndex,track.id";
 /// How long an ordinary request waits for the server. A stream has no such limit.
 const TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT: Duration = Duration::from_secs(5);
@@ -594,7 +599,7 @@ impl PlexClient {
                 &[
                     ("type", TRACKS),
                     ("artist.id", artist_id),
-                    ("sort", "viewCount:desc"),
+                    ("sort", ARTIST_ORDER),
                     ("X-Plex-Container-Start", "0"),
                     ("X-Plex-Container-Size", "10"),
                 ],
@@ -900,6 +905,24 @@ impl MusicApi for PlexClient {
         _known: &[Track],
     ) -> Result<ArtistCatalogue> {
         Ok(ArtistCatalogue::default())
+    }
+
+    /// Every song of the artist's releases in `ARTIST_ORDER`, so it begins with the popular ones the
+    /// artist page shows.
+    async fn artist_tracks(&self, artist_id: &str) -> Result<Vec<Track>> {
+        let query = [
+            ("type", TRACKS),
+            ("artist.id", artist_id),
+            ("sort", ARTIST_ORDER),
+        ];
+        let tracks = self
+            .listing(&self.section("/all"), &query)
+            .await
+            .context("cannot load the songs of the artist")?
+            .into_iter()
+            .map(|item| self.track(item))
+            .collect();
+        Ok(music::artist_songs(tracks, artist_id))
     }
 
     async fn artist_profile(&self, artist_id: &str) -> Result<ArtistProfile> {
