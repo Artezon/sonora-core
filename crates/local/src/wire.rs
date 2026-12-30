@@ -1040,9 +1040,27 @@ fn ape_cover(tag: &Tag, cache_dir: &Path) -> Option<String> {
         let ItemValue::Binary(bytes) = ape.get(key)?.value() else {
             return None;
         };
-        let picture = Picture::from_ape_bytes(key, bytes).ok()?;
-        cache_picture(&picture, cache_dir)
+        match Picture::from_ape_bytes(key, bytes) {
+            Ok(picture) => cache_picture(&picture, cache_dir),
+            // Lofty 0.26.0's APE picture parser rejects WebP, which the editor can embed.
+            Err(_) => {
+                let data = ape_image_bytes(bytes)?;
+                is_webp(data).then(|| cache_image_data(data, "webp", cache_dir))?
+            }
+        }
     })
+}
+
+/// The image bytes of an APE cover item, after its NUL-terminated description.
+fn ape_image_bytes(bytes: &[u8]) -> Option<&[u8]> {
+    let split = bytes.iter().position(|&byte| byte == 0)?;
+    let data = &bytes[split + 1..];
+    (!data.is_empty()).then_some(data)
+}
+
+/// Whether `data` carries a RIFF/WEBP header.
+fn is_webp(data: &[u8]) -> bool {
+    data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP"
 }
 
 /// The picture in a file's tag, the front cover first, copied into the cache.
@@ -1062,6 +1080,7 @@ fn cache_picture(picture: &Picture, cache_dir: &Path) -> Option<String> {
         Some(MimeType::Gif) => "gif",
         Some(MimeType::Bmp) => "bmp",
         Some(MimeType::Tiff) => "tiff",
+        Some(MimeType::Unknown(mime)) if mime.eq_ignore_ascii_case("image/webp") => "webp",
         _ => "jpg",
     };
 
@@ -1081,6 +1100,8 @@ fn cache_image_data(data: &[u8], media_type_or_ext: &str, cache_dir: &Path) -> O
         "bmp"
     } else if media_type_or_ext.contains("tiff") {
         "tiff"
+    } else if media_type_or_ext.contains("webp") {
+        "webp"
     } else {
         "jpg"
     };
