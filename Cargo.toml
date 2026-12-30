@@ -156,6 +156,7 @@ smallvec = { version = "1.16", features = ["union"] }
 sys-locale = "0.3"
 # `id3v2` lets the probe skip an ID3v2 tag, so an MP3 whose cover art outgrows the 1 MiB
 # probe window still opens.
+ape-decoder = "0.3.2"
 symphonia = { version = "0.6.1", default-features = false, features = [
     "aac",
     "id3v2",
