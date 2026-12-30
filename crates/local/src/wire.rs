@@ -995,6 +995,15 @@ pub(super) fn is_embedded(cover: &str, cache_dir: &Path) -> bool {
     cover.starts_with(&prefix)
 }
 
+/// The picture embedded in the file at `path`, copied into the cache, or `None` when the file
+/// has none or its tags cannot be read. Reading the tag alone is enough for the tag editor's
+/// preview, so no track is built from the file and no fallback metadata probe is run.
+pub(super) fn embedded_cover(path: &Path, cache_dir: &Path) -> Option<String> {
+    let tagged = Probe::open(path).ok()?.read().ok()?;
+    let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
+    extract_cover(tag, cache_dir)
+}
+
 /// The picture in a file's tag, the front cover first, copied into the cache.
 fn extract_cover(tag: Option<&Tag>, cache_dir: &Path) -> Option<String> {
     let picture = tag.and_then(|tag| {
