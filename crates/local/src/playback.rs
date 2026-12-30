@@ -205,6 +205,28 @@ fn decode(path: &Path, counted: bool) -> Result<Decoder> {
 mod tests {
     use super::*;
 
+    /// The two-second synthetic fixture has stereo impulses at the start and at 1.75 s.
+    #[tokio::test]
+    async fn ape_plays_and_seeks_past_its_embedded_wav_header() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("track.ape");
+        std::fs::write(&path, include_bytes!("../tests/fixtures/stereo-markers.ape")).unwrap();
+
+        let id = TrackId::Local(path);
+        let loaded = Local.load(&id, Ask::default()).await.unwrap();
+        assert_eq!(loaded.length, Some(Duration::from_secs(2)));
+
+        let mut source = Local.open(&id, &loaded, Duration::ZERO).unwrap();
+        let pcm = source.take(200_000, 1., Vec::new());
+        assert_eq!(pcm.len(), 176_400);
+        assert_eq!(&pcm[..2], &[0.25, -0.25]);
+        assert_eq!(&pcm[154_350..154_352], &[0.5, -0.5]);
+        assert_eq!(pcm.iter().filter(|&&sample| sample != 0.).count(), 4);
+
+        let mut source = Local.open(&id, &loaded, Duration::from_millis(1750)).unwrap();
+        assert_eq!(source.take(2, 1., Vec::new()), [0.5, -0.5]);
+    }
+
     /// `count` silent MP3 frames of 1152 samples at 44.1 kHz, with the bitrate `index` names and
     /// the length that gives them.
     fn frames(index: u8, length: usize, count: usize) -> Vec<u8> {
