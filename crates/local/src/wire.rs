@@ -7,7 +7,7 @@ use std::io::{Read, Seek, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use lofty::file::{AudioFile, TaggedFileExt};
+use lofty::file::{AudioFile, TaggedFile, TaggedFileExt};
 use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::prelude::Accessor;
 use lofty::probe::Probe;
@@ -687,7 +687,9 @@ pub fn track_from_file(
         })
         .unwrap_or(0);
 
-    let mut cover = extract_cover(tag, cache_dir);
+    let mut cover = tagged
+        .as_ref()
+        .and_then(|file| cover_from_tags(file, cache_dir));
     if cover.is_none()
         && let Some(ref fb) = fallback
         && let Some((ref data, ref mime)) = fb.cover_data
@@ -1000,8 +1002,24 @@ pub(super) fn is_embedded(cover: &str, cache_dir: &Path) -> bool {
 /// preview, so no track is built from the file and no fallback metadata probe is run.
 pub(super) fn embedded_cover(path: &Path, cache_dir: &Path) -> Option<String> {
     let tagged = Probe::open(path).ok()?.read().ok()?;
-    let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
-    extract_cover(tag, cache_dir)
+    cover_from_tags(&tagged, cache_dir)
+}
+
+/// The first embedded picture any of a file's tags holds, copied into the cache: the
+/// primary tag's picture when it has one, otherwise the remaining tags in file order. A
+/// file can carry its picture in a secondary tag (an ID3v2 tag on a FLAC whose Vorbis
+/// comments lead), which a primary-tag-only read misses.
+fn cover_from_tags(tagged: &TaggedFile, cache_dir: &Path) -> Option<String> {
+    let primary = tagged.primary_tag().or_else(|| tagged.first_tag());
+    let rest = tagged
+        .tags()
+        .iter()
+        .filter(|tag| !primary.is_some_and(|held| std::ptr::eq(*tag, held)));
+    primary
+        .iter()
+        .copied()
+        .chain(rest)
+        .find_map(|tag| extract_cover(Some(tag), cache_dir))
 }
 
 /// The picture in a file's tag, the front cover first, copied into the cache.
