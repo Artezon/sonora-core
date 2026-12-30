@@ -7,11 +7,12 @@ use std::io::{Read, Seek, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use lofty::ape::{APE_PICTURE_TYPES, ApeTag};
 use lofty::file::{AudioFile, TaggedFile, TaggedFileExt};
 use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::prelude::Accessor;
 use lofty::probe::Probe;
-use lofty::tag::{ItemKey, Tag};
+use lofty::tag::{ItemKey, ItemValue, Tag, TagType};
 use music::{
     Album, ArtistRef, Credit, ItemId, LOCAL_ALBUM_PREFIX, LOCAL_ARTIST_PREFIX, LOCAL_TRACK_PREFIX,
     MusicBrainzRelease, ReleaseType, Track, TrackId, TrackMeta,
@@ -1019,7 +1020,29 @@ fn cover_from_tags(tagged: &TaggedFile, cache_dir: &Path) -> Option<String> {
         .iter()
         .copied()
         .chain(rest)
-        .find_map(|tag| extract_cover(Some(tag), cache_dir))
+        .find_map(|tag| extract_cover(Some(tag), cache_dir).or_else(|| ape_cover(tag, cache_dir)))
+}
+
+/// The front (or first) cover among an APE tag's binary items, copied into the cache.
+fn ape_cover(tag: &Tag, cache_dir: &Path) -> Option<String> {
+    if tag.tag_type() != TagType::Ape {
+        return None;
+    }
+    let ape = ApeTag::from(tag.clone());
+    let mut keys = vec!["Cover Art (Front)"];
+    keys.extend(
+        APE_PICTURE_TYPES
+            .iter()
+            .copied()
+            .filter(|key| *key != "Cover Art (Front)"),
+    );
+    keys.iter().find_map(|key| {
+        let ItemValue::Binary(bytes) = ape.get(key)?.value() else {
+            return None;
+        };
+        let picture = Picture::from_ape_bytes(key, bytes).ok()?;
+        cache_picture(&picture, cache_dir)
+    })
 }
 
 /// The picture in a file's tag, the front cover first, copied into the cache.

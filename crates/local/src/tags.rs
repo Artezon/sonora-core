@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use engine::Loudness;
+use lofty::ape::{APE_PICTURE_TYPES, ApeItem, ApeTag};
 use lofty::config::{ParseOptions, ParsingMode, WriteOptions};
 use lofty::file::{AudioFile, FileType, TaggedFile, TaggedFileExt};
 use lofty::id3::v2::{Frame, SyncTextContentType, SynchronizedTextFrame, TimestampFormat};
@@ -14,7 +15,7 @@ use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::prelude::{Accessor, ItemKey};
 use lofty::probe::Probe;
 use lofty::tag::items::Timestamp;
-use lofty::tag::{ItemValue, Tag, TagItem, TagType};
+use lofty::tag::{ItemValue, Tag, TagExt as _, TagItem, TagType};
 use lyrics::{lrc, ttml};
 use music::features::CoverChange;
 use music::{Encoding, Lyrics, LyricsLine, LyricsWord, TrackTags, Voice};
@@ -273,7 +274,8 @@ pub fn write(path: &Path, tags: &TrackTags, cover: &CoverChange) -> Result<()> {
         anyhow::bail!("the cover picture is too large")
     }
     let date_changed = read(path)?.date != tags.date;
-    update(path, |tag| {
+    let cover_changed = cover != &CoverChange::Keep;
+    update(path, cover_changed, |tag| {
         // Every field is attempted and only the first failure kept, so a field this tag
         // cannot hold (a composer's in ID3v1) does not stop the supported ones behind it
         // from being written. `edit_in_place` decides by primary or secondary tag whether
@@ -316,7 +318,7 @@ pub fn write(path: &Path, tags: &TrackTags, cover: &CoverChange) -> Result<()> {
 }
 
 pub fn write_date(path: &Path, value: &str) -> Result<()> {
-    update(path, |tag| {
+    update(path, false, |tag| {
         set_date(tag, value);
         Ok(())
     })
@@ -352,11 +354,11 @@ pub fn rewrite(
 /// Applies `change` to a copy of the file and moves the copy over it, so a decoder playing the file
 /// keeps reading the audio it opened rather than bytes the new tag has shifted. A file whose folder
 /// takes no copy, or whose copy cannot replace it, is rewritten in place.
-fn update(path: &Path, change: impl Fn(&mut Tag) -> Result<()>) -> Result<()> {
+fn update(path: &Path, cover_changed: bool, change: impl Fn(&mut Tag) -> Result<()>) -> Result<()> {
     let Some(draft) = Draft::beside(path) else {
-        return edit_in_place(path, change);
+        return edit_in_place(path, change, cover_changed);
     };
-    edit_in_place(&draft.path, &change)?;
+    edit_in_place(&draft.path, &change, cover_changed)?;
     match draft.replace() {
         Ok(()) => Ok(()),
         Err(error) => {
@@ -364,7 +366,7 @@ fn update(path: &Path, change: impl Fn(&mut Tag) -> Result<()>) -> Result<()> {
                 "tags: cannot replace {}, rewriting it in place: {error}",
                 path.display()
             );
-            edit_in_place(path, change)
+            edit_in_place(path, change, cover_changed)
         }
     }
 }
@@ -372,7 +374,11 @@ fn update(path: &Path, change: impl Fn(&mut Tag) -> Result<()>) -> Result<()> {
 /// Applies `change` to every tag the file holds, adding its primary tag when it has none, so a
 /// player that reads a secondary tag such as ID3v1 sees the edit too. A leading ID3v2.3 tag is
 /// saved as ID3v2.3 again, since players that cannot read ID3v2.4 fall back to the stale ID3v1.
-fn edit_in_place(path: &Path, change: impl Fn(&mut Tag) -> Result<()>) -> Result<()> {
+fn edit_in_place(
+    path: &Path,
+    change: impl Fn(&mut Tag) -> Result<()>,
+    cover_changed: bool,
+) -> Result<()> {
     let mut tagged = Probe::open(path)
         .with_context(|| format!("cannot open {}", path.display()))?
         .read()
@@ -399,13 +405,42 @@ fn edit_in_place(path: &Path, change: impl Fn(&mut Tag) -> Result<()>) -> Result
 
     let stacked = matches!(tagged.file_type(), FileType::Mpeg | FileType::Aac);
     let options = WriteOptions::default().use_id3v23(stacked && leads_with_id3v23(path));
-    tagged
-        .save_to_path(path, options)
-        .with_context(|| format!("cannot save the tags in {}", path.display()))?;
+    // The generic APE writer never writes `Tag::pictures` and preserves the old cover items
+    // in `companion_tag`, so the file's APE tag is taken out and written through the ApeTag
+    // conversion instead, whether it is the primary tag or a secondary one.
+    let ape_tag = tagged.remove(TagType::Ape);
+    if !tagged.tags().is_empty() {
+        tagged
+            .save_to_path(path, options)
+            .with_context(|| format!("cannot save the tags in {}", path.display()))?;
+    }
+    if let Some(tag) = &ape_tag {
+        save_ape(tag, cover_changed, path)?;
+    }
+
     if stacked {
         drop_stacked_id3v2(path)?;
     }
     Ok(())
+}
+
+fn save_ape(tag: &Tag, cover_changed: bool, path: &Path) -> Result<()> {
+    let mut ape = ApeTag::from(tag.clone());
+    if cover_changed {
+        for key in APE_PICTURE_TYPES {
+            ape.remove(key);
+        }
+        for picture in tag.pictures() {
+            if let Some(key) = picture.pic_type().as_ape_key()
+                && let Ok(item) =
+                    ApeItem::new(key.to_string(), ItemValue::Binary(picture.as_ape_bytes()))
+            {
+                ape.insert(item);
+            }
+        }
+    }
+    ape.save_to_path(path, WriteOptions::default())
+        .with_context(|| format!("cannot save the tags in {}", path.display()))
 }
 
 /// A copy of a file in its own folder, which takes the edit and then replaces the file. The copy
