@@ -274,21 +274,31 @@ pub fn write(path: &Path, tags: &TrackTags, cover: &CoverChange) -> Result<()> {
     }
     let date_changed = read(path)?.date != tags.date;
     update(path, |tag| {
-        set(tag, ItemKey::TrackTitle, &tags.title)?;
+        // Every field is attempted and only the first failure kept, so a field this tag
+        // cannot hold (a composer's in ID3v1) does not stop the supported ones behind it
+        // from being written. `edit_in_place` decides by primary or secondary tag whether
+        // that failure refuses the save.
+        let mut failed = None;
+        for written in [
+            set(tag, ItemKey::TrackTitle, &tags.title),
+            set(tag, ItemKey::AlbumTitle, &tags.album),
+            set(tag, ItemKey::Genre, &tags.genre),
+            set(tag, ItemKey::Composer, &tags.composer),
+            set(tag, ItemKey::Publisher, &tags.publisher),
+            set(tag, ItemKey::Isrc, &tags.isrc),
+            set(tag, ItemKey::Comment, &tags.comment),
+            set(tag, lyrics_key(tag), &tags.lyrics),
+            counted(tag, ItemKey::TrackNumber, &tags.track_number),
+            counted(tag, ItemKey::TrackTotal, &tags.track_total),
+            counted(tag, ItemKey::DiscNumber, &tags.disc_number),
+            counted(tag, ItemKey::DiscTotal, &tags.disc_total),
+        ] {
+            if failed.is_none() {
+                failed = written.err();
+            }
+        }
         set_artists(tag, &tags.artists);
-        set(tag, ItemKey::AlbumTitle, &tags.album)?;
         set_album_artists(tag, &tags.album_artists);
-        set(tag, ItemKey::Genre, &tags.genre)?;
-        set(tag, ItemKey::Composer, &tags.composer)?;
-        set(tag, ItemKey::Publisher, &tags.publisher)?;
-        set(tag, ItemKey::Isrc, &tags.isrc)?;
-        set(tag, ItemKey::Comment, &tags.comment)?;
-        set(tag, lyrics_key(tag), &tags.lyrics)?;
-
-        counted(tag, ItemKey::TrackNumber, &tags.track_number)?;
-        counted(tag, ItemKey::TrackTotal, &tags.track_total)?;
-        counted(tag, ItemKey::DiscNumber, &tags.disc_number)?;
-        counted(tag, ItemKey::DiscTotal, &tags.disc_total)?;
         if date_changed {
             set_date(tag, &tags.date);
         }
@@ -298,7 +308,10 @@ pub fn write(path: &Path, tags: &TrackTags, cover: &CoverChange) -> Result<()> {
             CoverChange::Replace(image) => set_cover(tag, Some(image)),
             CoverChange::Remove => set_cover(tag, None),
         }
-        Ok(())
+        match failed {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     })
 }
 
@@ -828,8 +841,21 @@ pub(super) mod tests {
 
         let mut tags = read(&path).unwrap();
         tags.lyrics = "editor new lyrics".to_owned();
+        // A field ID3v1 cannot hold, ahead of ones it can: the save must still land those.
+        tags.composer = "Composer".to_owned();
+        tags.comment = "new comment".to_owned();
+        tags.track_number = "7".to_owned();
         write(&path, &tags, &CoverChange::Keep).unwrap();
         assert_eq!(read(&path).unwrap().lyrics, "editor new lyrics");
+
+        let stacked = Probe::open(&path).unwrap().read().unwrap();
+        let secondary = stacked
+            .tags()
+            .iter()
+            .find(|tag| tag.tag_type() == TagType::Id3v1)
+            .expect("id3v1 tag");
+        assert_eq!(secondary.get_string(ItemKey::Comment), Some("new comment"));
+        assert_eq!(secondary.get_string(ItemKey::TrackNumber), Some("7"));
     }
 
     #[test]
