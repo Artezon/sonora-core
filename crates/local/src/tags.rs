@@ -267,6 +267,11 @@ fn millis(value: u32) -> Duration {
 /// the one the editor was shown, so a more precise date in a secondary tag survives an edit
 /// of another field.
 pub fn write(path: &Path, tags: &TrackTags, cover: &CoverChange) -> Result<()> {
+    if let CoverChange::Replace(image) = cover
+        && image.len() as u64 > music::cover::MAX_EMBEDDED_COVER
+    {
+        anyhow::bail!("the cover picture is too large")
+    }
     let date_changed = read(path)?.date != tags.date;
     update(path, |tag| {
         set(tag, ItemKey::TrackTitle, &tags.title);
@@ -716,6 +721,18 @@ pub(super) mod tests {
             .primary_tag()
             .cloned()
             .expect("a tag")
+    }
+
+    #[test]
+    fn a_picture_past_the_embedded_limit_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("song.flac");
+        flac(&path, &["TITLE=Song"]);
+
+        let tags = read(&path).unwrap();
+        let too_large = vec![0; music::cover::MAX_EMBEDDED_COVER as usize + 1];
+        assert!(write(&path, &tags, &CoverChange::Replace(too_large)).is_err());
+        assert_eq!(read(&path).unwrap().title, "Song");
     }
 
     #[test]
