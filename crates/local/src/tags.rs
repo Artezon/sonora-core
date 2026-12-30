@@ -54,7 +54,7 @@ pub fn read(path: &Path) -> Result<TrackTags> {
         publisher: held(tag, ItemKey::Publisher),
         isrc: held(tag, ItemKey::Isrc),
         comment: text(tag.comment()),
-        lyrics: held(tag, ItemKey::Lyrics),
+        lyrics: held(tag, lyrics_key(tag)),
     })
 }
 
@@ -274,21 +274,21 @@ pub fn write(path: &Path, tags: &TrackTags, cover: &CoverChange) -> Result<()> {
     }
     let date_changed = read(path)?.date != tags.date;
     update(path, |tag| {
-        set(tag, ItemKey::TrackTitle, &tags.title);
+        set(tag, ItemKey::TrackTitle, &tags.title)?;
         set_artists(tag, &tags.artists);
-        set(tag, ItemKey::AlbumTitle, &tags.album);
+        set(tag, ItemKey::AlbumTitle, &tags.album)?;
         set_album_artists(tag, &tags.album_artists);
-        set(tag, ItemKey::Genre, &tags.genre);
-        set(tag, ItemKey::Composer, &tags.composer);
-        set(tag, ItemKey::Publisher, &tags.publisher);
-        set(tag, ItemKey::Isrc, &tags.isrc);
-        set(tag, ItemKey::Comment, &tags.comment);
-        set(tag, ItemKey::Lyrics, &tags.lyrics);
+        set(tag, ItemKey::Genre, &tags.genre)?;
+        set(tag, ItemKey::Composer, &tags.composer)?;
+        set(tag, ItemKey::Publisher, &tags.publisher)?;
+        set(tag, ItemKey::Isrc, &tags.isrc)?;
+        set(tag, ItemKey::Comment, &tags.comment)?;
+        set(tag, lyrics_key(tag), &tags.lyrics)?;
 
-        counted(tag, ItemKey::TrackNumber, &tags.track_number);
-        counted(tag, ItemKey::TrackTotal, &tags.track_total);
-        counted(tag, ItemKey::DiscNumber, &tags.disc_number);
-        counted(tag, ItemKey::DiscTotal, &tags.disc_total);
+        counted(tag, ItemKey::TrackNumber, &tags.track_number)?;
+        counted(tag, ItemKey::TrackTotal, &tags.track_total)?;
+        counted(tag, ItemKey::DiscNumber, &tags.disc_number)?;
+        counted(tag, ItemKey::DiscTotal, &tags.disc_total)?;
         if date_changed {
             set_date(tag, &tags.date);
         }
@@ -298,11 +298,15 @@ pub fn write(path: &Path, tags: &TrackTags, cover: &CoverChange) -> Result<()> {
             CoverChange::Replace(image) => set_cover(tag, Some(image)),
             CoverChange::Remove => set_cover(tag, None),
         }
+        Ok(())
     })
 }
 
 pub fn write_date(path: &Path, value: &str) -> Result<()> {
-    update(path, |tag| set_date(tag, value))
+    update(path, |tag| {
+        set_date(tag, value);
+        Ok(())
+    })
 }
 
 /// Runs `write` on the file at `path`. With `keep_dates` the file gets back the access and
@@ -335,7 +339,7 @@ pub fn rewrite(
 /// Applies `change` to a copy of the file and moves the copy over it, so a decoder playing the file
 /// keeps reading the audio it opened rather than bytes the new tag has shifted. A file whose folder
 /// takes no copy, or whose copy cannot replace it, is rewritten in place.
-fn update(path: &Path, change: impl Fn(&mut Tag)) -> Result<()> {
+fn update(path: &Path, change: impl Fn(&mut Tag) -> Result<()>) -> Result<()> {
     let Some(draft) = Draft::beside(path) else {
         return edit_in_place(path, change);
     };
@@ -355,7 +359,7 @@ fn update(path: &Path, change: impl Fn(&mut Tag)) -> Result<()> {
 /// Applies `change` to every tag the file holds, adding its primary tag when it has none, so a
 /// player that reads a secondary tag such as ID3v1 sees the edit too. A leading ID3v2.3 tag is
 /// saved as ID3v2.3 again, since players that cannot read ID3v2.4 fall back to the stale ID3v1.
-fn edit_in_place(path: &Path, change: impl Fn(&mut Tag)) -> Result<()> {
+fn edit_in_place(path: &Path, change: impl Fn(&mut Tag) -> Result<()>) -> Result<()> {
     let mut tagged = Probe::open(path)
         .with_context(|| format!("cannot open {}", path.display()))?
         .read()
@@ -368,9 +372,15 @@ fn edit_in_place(path: &Path, change: impl Fn(&mut Tag)) -> Result<()> {
     if kinds.is_empty() {
         anyhow::bail!("{} cannot hold tags", path.display());
     }
+    // Only the primary tag's write must succeed. A stacked secondary tag (e.g. ID3v1 under ID3v2)
+    // cannot hold every field, and we shouldn't refuse the whole save because of that.
+    let primary = tagged.primary_tag_type();
     for kind in kinds {
         if let Some(tag) = tagged.tag_mut(kind) {
-            change(tag);
+            let written = change(tag);
+            if kind == primary {
+                written?;
+            }
         }
     }
 
@@ -566,21 +576,35 @@ fn date(value: &str) -> Option<Timestamp> {
     .then_some(date)
 }
 
+/// Which item holds the lyrics in this tag. ID3v2 files (MP3, WAV, AIFF) keep them as
+/// `UnsyncLyrics`, because lofty's `Lyrics` key silently misses that text.
+/// Everything else uses `Lyrics`.
+fn lyrics_key(tag: &Tag) -> ItemKey {
+    match tag.tag_type() {
+        TagType::Id3v2 => ItemKey::UnsyncLyrics,
+        _ => ItemKey::Lyrics,
+    }
+}
+
 /// Writes one field, leaving it alone when it already reads as `value`, so a key the file holds
-/// several values under is not cut down to the first one the editor showed.
-fn set(tag: &mut Tag, key: ItemKey, value: &str) {
+/// several values under is not cut down to the first one the editor showed. A key the file's
+/// format cannot hold is an error rather than a save that quietly drops the value.
+fn set(tag: &mut Tag, key: ItemKey, value: &str) -> Result<()> {
     let value = value.trim();
     if tag.get_string(key).map(str::trim) == Some(value) {
-        return;
+        return Ok(());
     }
     match value.is_empty() {
         true => {
             tag.remove_key(key);
         }
         false => {
-            tag.insert_text(key, value.to_owned());
+            if !tag.insert_text(key, value.to_owned()) {
+                anyhow::bail!("cannot write this tag to the file");
+            }
         }
     }
+    Ok(())
 }
 
 /// Writes one value per artist under both track artist keys. An unchanged list leaves the
@@ -620,7 +644,7 @@ fn names(artists: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn counted(tag: &mut Tag, key: ItemKey, value: &str) {
+fn counted(tag: &mut Tag, key: ItemKey, value: &str) -> Result<()> {
     match value.trim().parse::<u32>().ok().filter(|value| *value > 0) {
         Some(value) => set(tag, key, &value.to_string()),
         None => set(tag, key, ""),
@@ -721,6 +745,91 @@ pub(super) mod tests {
             .primary_tag()
             .cloned()
             .expect("a tag")
+    }
+
+    /// An MP3 with an ID3v2 tag holding a title and unsynchronised lyrics, over a few
+    /// silent MPEG frames.
+    fn mp3(path: &Path, lyrics: &str) {
+        fn frame(id: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+            let mut out = id.to_vec();
+            out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+            out.extend_from_slice(&[0, 0]);
+            out.extend_from_slice(payload);
+            out
+        }
+
+        let mut uslt = vec![0x00];
+        uslt.extend_from_slice(b"eng");
+        uslt.push(0x00);
+        uslt.extend_from_slice(lyrics.as_bytes());
+        let mut tit2 = vec![0x00];
+        tit2.extend_from_slice(b"Song");
+        let mut body = frame(b"TIT2", &tit2);
+        body.extend(frame(b"USLT", &uslt));
+
+        let size = body.len() as u32;
+        let mut bytes = b"ID3".to_vec();
+        bytes.extend_from_slice(&[0x03, 0x00, 0x00]);
+        bytes.extend_from_slice(&[
+            ((size >> 21) & 0x7f) as u8,
+            ((size >> 14) & 0x7f) as u8,
+            ((size >> 7) & 0x7f) as u8,
+            (size & 0x7f) as u8,
+        ]);
+        bytes.extend_from_slice(&body);
+        for _ in 0..4 {
+            bytes.extend_from_slice(&[0xff, 0xfb, 0x90, 0x00]);
+            bytes.extend(std::iter::repeat_n(0, 413));
+        }
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn lyrics_round_trip_through_an_mp3s_unsynchronised_frame() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("song.mp3");
+        mp3(&path, "original lyrics");
+
+        let mut tags = read(&path).unwrap();
+        assert_eq!(tags.lyrics, "original lyrics");
+
+        tags.lyrics = "editor new lyrics".to_owned();
+        write(&path, &tags, &CoverChange::Keep).unwrap();
+        assert_eq!(read(&path).unwrap().lyrics, "editor new lyrics");
+
+        let mut tags = read(&path).unwrap();
+        tags.lyrics.clear();
+        write(&path, &tags, &CoverChange::Keep).unwrap();
+        assert_eq!(read(&path).unwrap().lyrics, "");
+    }
+
+    #[test]
+    fn lyrics_save_despite_a_stacked_id3v1_tag() {
+        use std::io::Write as _;
+
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("song.mp3");
+        mp3(&path, "original lyrics");
+        // An ID3v1 tag as the last 128 bytes of the file, under the ID3v2 tag, as older rips carry.
+        let mut id3v1 = b"TAG".to_vec();
+        id3v1.extend_from_slice(b"Song");
+        id3v1.resize(4 + 30, 0);
+        id3v1.extend_from_slice(b"Artist");
+        id3v1.resize(34 + 30, 0);
+        id3v1.resize(128, 0);
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(&id3v1)
+            .unwrap();
+        let stacked = Probe::open(&path).unwrap().read().unwrap();
+        assert_eq!(stacked.tags().len(), 2);
+
+        let mut tags = read(&path).unwrap();
+        tags.lyrics = "editor new lyrics".to_owned();
+        write(&path, &tags, &CoverChange::Keep).unwrap();
+        assert_eq!(read(&path).unwrap().lyrics, "editor new lyrics");
     }
 
     #[test]
