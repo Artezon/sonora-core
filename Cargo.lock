@@ -129,6 +129,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sound",
+ "tls",
  "tokio",
  "widevine",
 ]
@@ -185,6 +186,7 @@ dependencies = [
  "reqwest 0.13.5",
  "serde",
  "serde_json",
+ "tls",
  "tokio",
 ]
 
@@ -932,6 +934,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sound",
+ "tls",
  "tokio",
 ]
 
@@ -1754,6 +1757,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sound",
+ "tls",
  "tokio",
  "tokio-tungstenite",
 ]
@@ -2078,6 +2082,7 @@ dependencies = [
  "serde",
  "serde-saphyr",
  "serde_json",
+ "tls",
  "tokio",
 ]
 
@@ -2223,6 +2228,7 @@ dependencies = [
  "storage",
  "subsonic",
  "tidal",
+ "tls",
  "tokio",
  "tokio-tungstenite",
  "uniffi",
@@ -2280,12 +2286,11 @@ dependencies = [
  "percent-encoding",
  "reqwest 0.13.5",
  "ring",
- "rustls",
- "rustls-platform-verifier",
  "serde",
  "serde_json",
  "sound",
  "tempfile",
+ "tls",
  "tokio",
  "widevine",
 ]
@@ -2762,6 +2767,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sound",
+ "tls",
  "tokio",
 ]
 
@@ -2860,6 +2866,7 @@ dependencies = [
  "subsonic",
  "tempfile",
  "tidal",
+ "tls",
  "tokio",
  "youtube",
  "ytmusic",
@@ -3311,6 +3318,7 @@ dependencies = [
  "reqwest 0.13.5",
  "serde",
  "serde_json",
+ "tls",
  "tokio",
  "tokio-tungstenite",
 ]
@@ -3584,6 +3592,7 @@ dependencies = [
  "reqwest 0.13.5",
  "serde",
  "serde_json",
+ "tls",
  "tokio",
 ]
 
@@ -3870,6 +3879,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tls",
  "tokio",
  "tokio-tungstenite",
 ]
@@ -3908,6 +3918,7 @@ dependencies = [
  "symphonia",
  "symphonia-adapter-libopus",
  "tempfile",
+ "tls",
  "tokio",
  "windows",
 ]
@@ -3932,6 +3943,7 @@ dependencies = [
  "serde_json",
  "sound",
  "sys-locale",
+ "tls",
  "tokio",
  "widevine",
 ]
@@ -4074,6 +4086,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sound",
+ "tls",
  "tokio",
 ]
 
@@ -4412,6 +4425,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sound",
+ "tls",
  "tokio",
 ]
 
@@ -4460,6 +4474,16 @@ name = "tinyvec"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
+
+[[package]]
+name = "tls"
+version = "0.55.1"
+dependencies = [
+ "log",
+ "reqwest 0.13.5",
+ "rustls",
+ "rustls-platform-verifier",
+]
 
 [[package]]
 name = "tokio"
@@ -5095,6 +5119,7 @@ dependencies = [
  "sha2",
  "smallvec",
  "tempfile",
+ "tls",
  "tokio",
  "windows-sys 0.61.2",
 ]
@@ -5457,6 +5482,7 @@ dependencies = [
  "sha1 0.11.0",
  "sha2",
  "sound",
+ "tls",
  "tokio",
  "tokio-rustls",
  "ytmusic",
